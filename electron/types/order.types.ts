@@ -59,6 +59,8 @@ export interface OrderProcessPayload {
   flags: {
     /** Режим розпоряджень */
     isOrder: boolean;
+    /** Автовідкриття створених файлів */
+    autoOpen?: boolean;
   };
   /** Режим роботи */
   mode?: 'default' | 'search' | 'order';

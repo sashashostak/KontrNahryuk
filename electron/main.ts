@@ -8,10 +8,10 @@ import * as xlsx from 'xlsx'
 import { setupOSIntegration, notify, openExternal, togglePowerSaveBlocker } from './services/osIntegration'
 import { UpdateService } from './services/updateService'
 import { UkrainianNameDeclension } from './services/UkrainianNameDeclension'
-import { OrderProcessor } from './services/order/OrderProcessor'
 import { PythonProcessManager } from './services/python/PythonProcessManager'
 import { StorageService } from './services/storage/StorageService'
 import { DialogService } from './services/dialog/DialogService'
+import { IPCHandlerManager } from './handlers/IPCHandlerManager'
 
 const isDev = process.env.NODE_ENV !== 'production' && (process.env.VITE_DEV_SERVER_URL !== undefined || process.argv.includes('--dev'))
 
@@ -266,49 +266,8 @@ function setupBatchProcessing() {
     return await PythonExcelService.processExcel(config)
   })
 
-  // 📋 Додаток 10 Processing - Рефакторинг з PythonProcessManager
-  ipcMain.handle('process:dodatok10', async (_, options) => {
-    console.log('🚀 Початок обробки Додатку 10...')
-    return await pythonProcessManager.executeDodatok10(options)
-  })
-
-  // 📝 ЖБД (Журнал Бойових Дій) Processing - Рефакторинг з PythonProcessManager
-  ipcMain.handle('process:zbd', async (_, options) => {
-    console.log('🚀 Початок обробки ЖБД...')
-    return await pythonProcessManager.executeZBD(options)
-  })
-
-  // ✅ ZBD Check Processing - Рефакторинг з PythonProcessManager
-  ipcMain.handle('process:zbd-check', async (_, options) => {
-    console.log('🚀 Початок перевірки ЖБД...')
-    return await pythonProcessManager.executeZBDCheck(options)
-  })
-
-  // 🔪 Shtat Slice Processing
-  ipcMain.handle('process:shtat-slice', async (_, options) => {
-    console.log('🚀 Початок нарізки штатки...')
-    return await pythonProcessManager.executeShtatSlice(options)
-  })
-
-  // Вибір директорії
-  ipcMain.handle('batch:select-directory', async () => {
-    return await dialogService.selectDirectory({ title: 'Оберіть директорію з Excel файлами' })
-  })
-
-  // Вибір файлу для збереження
-  ipcMain.handle('batch:select-output-file', async () => {
-    return await dialogService.saveIndexFile()
-  })
-
-  // Вибір файлу з параметрами (універсальний метод)
-  ipcMain.handle('dialog:select-file', async (_, options) => {
-    return await dialogService.selectFile(options)
-  })
-
-  // Вибір Excel файлу з іменами
-  ipcMain.handle('batch:select-excel-file', async () => {
-    return await dialogService.selectExcelFile()
-  })
+  // === IPC Handlers managed by IPCHandlerManager ===
+  // (process:*, dialog:*, batch:select-*, storage:*, order:* handlers moved to handler classes)
 
   // Сканування Excel файлів у папці
   ipcMain.handle('batch:scan-excel-files', async (event, folderPath: string) => {
@@ -371,13 +330,22 @@ async function checkAndClearCacheIfNeeded() {
 
 app.whenReady().then(async () => {
   updateService = new UpdateService()
-  
+
   // Перевірка версії та очищення кешу при першому запуску після оновлення
   await checkAndClearCacheIfNeeded()
-  
+
   setupUpdateHandlers()
   setupBatchProcessing()
-  setupOSIntegration(); 
+  setupOSIntegration();
+
+  // Реєстрація IPC handlers через менеджер
+  const ipcHandlerManager = new IPCHandlerManager(ipcMain, {
+    pythonProcessManager,
+    storageService,
+    dialogService
+  });
+  ipcHandlerManager.registerAll();
+
   const window = createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
@@ -393,26 +361,7 @@ ipcMain.handle('os:notify', (_e, { title, body }) => notify(title, body))
 ipcMain.handle('os:openExternal', (_e, { url }) => openExternal(url))
 ipcMain.handle('os:powerBlocker', (_e, { enable }) => togglePowerSaveBlocker(!!enable))
 
-ipcMain.handle('storage:getSetting', (_e, { key, fallback }) => storageService.getSetting(key, fallback))
-ipcMain.handle('storage:setSetting', (_e, { key, value }) => storageService.setSetting(key, value))
-ipcMain.handle('storage:addNote', (_e, { text }) => storageService.addNote(text))
-ipcMain.handle('storage:listNotes', () => storageService.listNotes())
-
-ipcMain.handle('dialog:save', async (e, { suggestName }) => {
-  const window = BrowserWindow.fromWebContents(e.sender)!
-  return await dialogService.saveWordDocument(suggestName, window)
-})
-
-// Універсальний обробник для збереження файлів з налаштуваннями
-ipcMain.handle('dialog:save-file', async (e, options) => {
-  const window = BrowserWindow.fromWebContents(e.sender)!
-  return await dialogService.saveFile(options, window)
-})
-
-ipcMain.handle('dialog:select-folder', async (e) => {
-  const window = BrowserWindow.fromWebContents(e.sender)!
-  return await dialogService.selectFolder(window)
-})
+// Storage and Dialog handlers managed by IPCHandlerManager
 
 ipcMain.handle('fs:read-directory', async (_, folderPath: string) => {
   try {
@@ -1279,42 +1228,10 @@ async function createStructuredResultDocument(
 }
 
 // ============================================================================
-// ORDER:PROCESS HANDLER - Рефакторинг з використанням OrderProcessor класу
+// IPC HANDLERS - Managed by IPCHandlerManager
 // ============================================================================
-ipcMain.handle('order:process', async (e, payload) => {
-  try {
-    // Створюємо екземпляр OrderProcessor
-    const orderProcessor = new OrderProcessor()
-
-    // Викликаємо обробку
-    const result = await orderProcessor.process(payload)
-
-    // Автовідкриття документів якщо потрібно
-    if (result.ok && payload.flags?.autoOpen && result.results && result.results.length > 0) {
-      try {
-        const results = result.results
-        for (let i = 0; i < results.length; i++) {
-          setTimeout(() => {
-            shell.openPath(results[i].path)
-            console.log(`[order:process] Auto-opening document ${i + 1}/${results.length}:`, results[i].path)
-          }, 500 + i * 200)
-        }
-      } catch (err) {
-        console.error('[order:process] Auto-open error:', err)
-      }
-    }
-
-    return result
-  } catch (err) {
-    console.error('[order:process] Handler error:', err)
-    return {
-      ok: false,
-      error: `Помилка handler: ${err instanceof Error ? err.message : String(err)}`
-    }
-  }
-})
-
-console.log('[main] dialog:save handler ready')
+// order:*, process:*, dialog:*, batch:select-*, storage:* handlers
+// are now registered through IPCHandlerManager
 
 // ============================================================================
 // ТЕСТУВАННЯ РОЗПІЗНАВАННЯ ВІЙСЬКОВИХ ЗВАНЬ
