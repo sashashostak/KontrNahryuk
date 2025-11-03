@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, shell } from 'electron'
+import { app, BrowserWindow, ipcMain, shell } from 'electron'
 import path from 'node:path'
 import fs from 'node:fs/promises'
 import * as mammoth from 'mammoth'
@@ -6,18 +6,20 @@ import { Document, Paragraph, Packer, TextRun } from 'docx'
 import * as xlsx from 'xlsx'
 
 import { setupOSIntegration, notify, openExternal, togglePowerSaveBlocker } from './services/osIntegration'
-import { createStorage } from './services/storage'
 import { UpdateService } from './services/updateService'
 import { UkrainianNameDeclension } from './services/UkrainianNameDeclension'
 import { OrderProcessor } from './services/order/OrderProcessor'
 import { PythonProcessManager } from './services/python/PythonProcessManager'
+import { StorageService } from './services/storage/StorageService'
+import { DialogService } from './services/dialog/DialogService'
 
 const isDev = process.env.NODE_ENV !== 'production' && (process.env.VITE_DEV_SERVER_URL !== undefined || process.argv.includes('--dev'))
 
-// Створюємо глобальний екземпляр PythonProcessManager
+// Створюємо глобальні екземпляри сервісів
 const pythonProcessManager = new PythonProcessManager()
+const storageService = StorageService.getInstance()
+const dialogService = new DialogService()
 
-let storage: any
 let updateService: UpdateService
 let mainWindow: BrowserWindow | null = null
 
@@ -290,55 +292,22 @@ function setupBatchProcessing() {
 
   // Вибір директорії
   ipcMain.handle('batch:select-directory', async () => {
-    const { dialog } = require('electron')
-    const result = await dialog.showOpenDialog({
-      properties: ['openDirectory'],
-      title: 'Оберіть директорію з Excel файлами'
-    })
-    return result.canceled ? null : result.filePaths[0]
+    return await dialogService.selectDirectory({ title: 'Оберіть директорію з Excel файлами' })
   })
 
   // Вибір файлу для збереження
   ipcMain.handle('batch:select-output-file', async () => {
-    const { dialog } = require('electron')
-    const result = await dialog.showSaveDialog({
-      title: 'Оберіть місце збереження результату',
-      defaultPath: 'Індекс_бійців.xlsx',
-      filters: [
-        { name: 'Excel Files', extensions: ['xlsx'] }
-      ]
-    })
-    return result.canceled ? null : result.filePath
+    return await dialogService.saveIndexFile()
   })
 
   // Вибір файлу з параметрами (універсальний метод)
   ipcMain.handle('dialog:select-file', async (_, options) => {
-    const { dialog } = require('electron')
-    const result = await dialog.showOpenDialog({
-      title: options?.title || 'Оберіть файл',
-      filters: options?.filters || [{ name: 'All Files', extensions: ['*'] }],
-      properties: options?.properties || ['openFile']
-    })
-    
-    // Повертаємо об'єкт з усією інформацією
-    return {
-      canceled: result.canceled,
-      filePaths: result.filePaths || []
-    }
+    return await dialogService.selectFile(options)
   })
 
   // Вибір Excel файлу з іменами
   ipcMain.handle('batch:select-excel-file', async () => {
-    const { dialog } = require('electron')
-    const result = await dialog.showOpenDialog({
-      title: 'Оберіть Excel файл з іменами',
-      filters: [
-        { name: 'Excel Files', extensions: ['xlsx', 'xls'] },
-        { name: 'All Files', extensions: ['*'] }
-      ],
-      properties: ['openFile']
-    })
-    return result.canceled ? null : result.filePaths[0]
+    return await dialogService.selectExcelFile()
   })
 
   // Сканування Excel файлів у папці
@@ -372,15 +341,15 @@ async function checkAndClearCacheIfNeeded() {
   try {
     const { session } = await import('electron')
     const currentVersion = app.getVersion()
-    
+
     // Отримати збережену версію з останнього запуску
-    const lastVersion = storage?.getSetting?.('app.lastVersion', null)
-    
+    const lastVersion = await storageService.getSetting('app.lastVersion', null)
+
     // Якщо версія змінилась - очищаємо кеш
     if (lastVersion && lastVersion !== currentVersion) {
       console.log(`🔄 Виявлено оновлення версії: ${lastVersion} → ${currentVersion}`)
       console.log(`🧹 Очищення кешу для запобігання проблем з UI...`)
-      
+
       try {
         await session.defaultSession.clearCache()
         await session.defaultSession.clearStorageData({
@@ -391,19 +360,16 @@ async function checkAndClearCacheIfNeeded() {
         console.warn(`⚠️ Помилка очищення кешу: ${error}`)
       }
     }
-    
+
     // Зберегти поточну версію
-    if (storage?.setSetting) {
-      storage.setSetting('app.lastVersion', currentVersion)
-    }
-    
+    await storageService.setSetting('app.lastVersion', currentVersion)
+
   } catch (error) {
     console.warn(`⚠️ Помилка перевірки версії: ${error}`)
   }
 }
 
 app.whenReady().then(async () => {
-  storage = createStorage()
   updateService = new UpdateService()
   
   // Перевірка версії та очищення кешу при першому запуску після оновлення
@@ -427,45 +393,25 @@ ipcMain.handle('os:notify', (_e, { title, body }) => notify(title, body))
 ipcMain.handle('os:openExternal', (_e, { url }) => openExternal(url))
 ipcMain.handle('os:powerBlocker', (_e, { enable }) => togglePowerSaveBlocker(!!enable))
 
-ipcMain.handle('storage:getSetting', (_e, { key, fallback }) => storage.getSetting(key, fallback))
-ipcMain.handle('storage:setSetting', (_e, { key, value }) => storage.setSetting(key, value))
-ipcMain.handle('storage:addNote', (_e, { text }) => storage.addNote(text))
-ipcMain.handle('storage:listNotes', () => storage.listNotes())
+ipcMain.handle('storage:getSetting', (_e, { key, fallback }) => storageService.getSetting(key, fallback))
+ipcMain.handle('storage:setSetting', (_e, { key, value }) => storageService.setSetting(key, value))
+ipcMain.handle('storage:addNote', (_e, { text }) => storageService.addNote(text))
+ipcMain.handle('storage:listNotes', () => storageService.listNotes())
 
 ipcMain.handle('dialog:save', async (e, { suggestName }) => {
-  const result = await dialog.showSaveDialog(BrowserWindow.fromWebContents(e.sender)!, {
-    defaultPath: suggestName || 'result.docx',
-    filters: [
-      { name: 'Word Documents', extensions: ['docx'] },
-      { name: 'All Files', extensions: ['*'] }
-    ]
-  })
-  
-  return result.canceled ? null : result.filePath
+  const window = BrowserWindow.fromWebContents(e.sender)!
+  return await dialogService.saveWordDocument(suggestName, window)
 })
 
 // Універсальний обробник для збереження файлів з налаштуваннями
-ipcMain.handle('dialog:save-file', async (e, options: { 
-  defaultPath?: string, 
-  filters?: Array<{ name: string, extensions: string[] }> 
-}) => {
-  const result = await dialog.showSaveDialog(BrowserWindow.fromWebContents(e.sender)!, {
-    defaultPath: options?.defaultPath || 'output.xlsx',
-    filters: options?.filters || [
-      { name: 'Excel Files', extensions: ['xlsx', 'xls'] },
-      { name: 'All Files', extensions: ['*'] }
-    ]
-  })
-  
-  return result.canceled ? null : result.filePath
+ipcMain.handle('dialog:save-file', async (e, options) => {
+  const window = BrowserWindow.fromWebContents(e.sender)!
+  return await dialogService.saveFile(options, window)
 })
 
 ipcMain.handle('dialog:select-folder', async (e) => {
-  const result = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender)!, {
-    properties: ['openDirectory']
-  })
-  
-  return result.canceled ? null : { filePath: result.filePaths[0] }
+  const window = BrowserWindow.fromWebContents(e.sender)!
+  return await dialogService.selectFolder(window)
 })
 
 ipcMain.handle('fs:read-directory', async (_, folderPath: string) => {
