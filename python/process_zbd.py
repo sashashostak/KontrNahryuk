@@ -292,26 +292,31 @@ class ZBDProcessor:
         """
         # Формуємо текст для колонки 1 (час)
         col1_text = event['time']
-        
+
         # Формуємо текст для колонки 2 (опис + список людей)
         col2_lines = [event['description']]
-        
-        # Якщо це обстріл РВП і є люди
-        if event.get('is_rvp') and event.get('people'):
-            col2_lines.append('На РЗ РВП перебували:')
+
+        # Якщо є локація обстрілу і є люди
+        location = event.get('location')
+        if location and event.get('people'):
+            # Динамічно формуємо текст: "На {location} перебували:"
+            # Приклади:
+            # "На РЗ РВП перебували:"
+            # "На КСП "Комбінат" перебували:"
+            col2_lines.append(f'На {location} перебували:')
             # Додаємо список людей
             for person in event['people']:
                 col2_lines.append(person)
-        
+
         # Записуємо в комірки
         cell_col1 = table.rows[row].cells[0]
         cell_col1.text = col1_text
         self._format_cell_text(cell_col1, col1_text)
-        
+
         cell_col2 = table.rows[row].cells[1]
         cell_col2.text = '\n'.join(col2_lines)
         self._format_cell_text(cell_col2, '\n'.join(col2_lines))
-        
+
         return row + 1
 
     def _fill_rotation_event(self, table, event: Dict[str, Any], row: int) -> int:
@@ -632,17 +637,17 @@ class ZBDProcessor:
                 if event_type == 'обстріл':
                     # Обстріли: створюємо унікальний ключ для групування однакових
                     event_key = f"obstril_{event_info['time']}_{event_info.get('description', '')}"
-                    
+
                     if event_key not in events_dict:
                         events_dict[event_key] = {
                             'type': 'обстріл',
                             'time': event_info['time'],
                             'description': event_info.get('description', ''),
-                            'is_rvp': event_info.get('is_rvp', False),
+                            'location': event_info.get('location'),  # Локація обстрілу
                             'people': [],
                             'is_separate': True
                         }
-                    
+
                     # Додаємо людину до списку
                     if person:
                         events_dict[event_key]['people'].append(person)
@@ -843,7 +848,7 @@ class ZBDProcessor:
         """
         # Витягуємо опис (рядок після часу)
         description = ''
-        
+
         # Починаємо шукати опис після рядка з часом
         for line in lines[time_line_idx + 1:]:
             # Видаляємо номер на початку рядка якщо є (формат "2) опис")
@@ -851,19 +856,26 @@ class ZBDProcessor:
             if clean_line:
                 description = clean_line
                 break
-        
+
         if not description:
             return None
-        
-        # Перевіряємо, чи це обстріл РВП (шукаємо "по рз рвп" або "по рвп" в описі)
-        is_rvp = ('по рз рвп' in description.lower() or 
-                  'по рвп' in description.lower())
-        
+
+        # Витягуємо локацію обстрілу (короткий ідентифікатор після "по")
+        # Приклади:
+        # "по РЗ РВП (2 б СпП) 37U..." → location = "РЗ РВП"
+        # "по КСП "Комбінат", обстріл..." → location = "КСП "Комбінат""
+        # "по РЗ РВП" → location = "РЗ РВП"
+        # Витягаємо текст до першої дужки або коми
+        location = None
+        location_match = re.search(r'\bпо\s+([^,\(]+?)(?:\s*[\(,]|$)', description, re.IGNORECASE)
+        if location_match:
+            location = location_match.group(1).strip()
+
         return {
             'type': 'обстріл',
             'time': time,
             'description': description,
-            'is_rvp': is_rvp,
+            'location': location,  # Замість is_rvp - зберігаємо локацію
             'is_separate': True  # Обстріл завжди окремо
         }
 

@@ -9,6 +9,7 @@ import { setupOSIntegration, notify, openExternal, togglePowerSaveBlocker } from
 import { createStorage } from './services/storage'
 import { UpdateService } from './services/updateService'
 import { UkrainianNameDeclension } from './services/UkrainianNameDeclension'
+import { OrderProcessor } from './services/order/OrderProcessor'
 
 const isDev = process.env.NODE_ENV !== 'production' && (process.env.VITE_DEV_SERVER_URL !== undefined || process.argv.includes('--dev'))
 
@@ -1788,189 +1789,39 @@ async function createStructuredResultDocument(
   await fs.writeFile(outputPath, buffer)
 }
 
+// ============================================================================
+// ORDER:PROCESS HANDLER - Рефакторинг з використанням OrderProcessor класу
+// ============================================================================
 ipcMain.handle('order:process', async (e, payload) => {
-  // КРИТИЧНА ДІАГНОСТИКА #1: ТОЧКА ВХОДУ
-  console.log('\n\n🚨🚨🚨 [order:process] ТОЧКА ВХОДУ - HANDLER СТАРТУВАВ 🚨🚨🚨\n')
-  console.log('═'.repeat(80))
-  console.log('🎯🎯🎯 [order:process] HANDLER ВИКЛИКАНО - ВЕРСІЯ 17.10.2025-15:55 🎯🎯🎯')
-  console.log('═'.repeat(80))
-  console.log('\n')
-  
-  // ДІАГНОСТИКА #2: PAYLOAD СТРУКТУРА
-  console.log('📦 [order:process] Payload keys:', Object.keys(payload))
-  console.log('📦 [order:process] Payload.mode:', payload.mode)
-  console.log('📦 [order:process] Payload.wordBuf exists:', !!payload.wordBuf)
-  console.log('📦 [order:process] Payload.outputPath:', payload.outputPath)
-  
   try {
-    console.log('[order:process] starting...', {
-      hasWordBuf: !!payload.wordBuf,
-      outputPath: payload.outputPath,
-      flags: payload.flags,
-      mode: payload.mode || 'default'
-    })
-    
-    // 1. Валідація
-    if (!payload.wordBuf) {
-      return { ok: false, error: 'Word-шаблон відсутній' }
+    // Створюємо екземпляр OrderProcessor
+    const orderProcessor = new OrderProcessor()
+
+    // Викликаємо обробку
+    const result = await orderProcessor.process(payload)
+
+    // Автовідкриття документів якщо потрібно
+    if (result.ok && payload.flags?.autoOpen && result.results && result.results.length > 0) {
+      try {
+        const results = result.results
+        for (let i = 0; i < results.length; i++) {
+          setTimeout(() => {
+            shell.openPath(results[i].path)
+            console.log(`[order:process] Auto-opening document ${i + 1}/${results.length}:`, results[i].path)
+          }, 500 + i * 200)
+        }
+      } catch (err) {
+        console.error('[order:process] Auto-open error:', err)
+      }
     }
-    
-    if (!payload.outputPath) {
-      return { ok: false, error: 'Шлях збереження відсутній' }
-    }
-    
-    // 2. Обробка наказу (всі режими)
-    const results: Array<{type: string, path: string, stats: any}> = []
-    
-    // Витягнути форматовані абзаци з Word (для всіх режимів)
-    const { paragraphs: formattedParagraphs, firstLine } = await extractFormattedParagraphsFromWord(payload.wordBuf)
-    
-    // Розбір структури наказу на пункти та підпункти
-    const orderStructure = parseOrderStructure(formattedParagraphs)
-    console.log(`[order:process] Розібрано структуру наказу: ${orderStructure.length} основних елементів`)
-    
-    const paragraphs = formattedParagraphs.map(p => p.text) // Отримати тільки текст для зворотної сумісності
-      
-      console.log(`[order:process] Знайдено абзаців у Word: ${paragraphs.length}`)
-      console.log(`[order:process] Перша строка наказу: "${firstLine}"`)
-      console.log(`[order:process] Перші 3 абзаци:`, paragraphs.slice(0, 3))
-      
-      // Режим пошуку по тексту (якщо введено текст і не вибрано Розпорядження)
-      if (!payload.flags.isOrder && payload.searchText && payload.searchText.trim()) {
-        try {
-          const searchToken = payload.searchText.trim();
-          console.log(`[order:process] Режим пошуку тексту: пошук за "${searchToken}" з збереженням структури...`)
-        
-          // Знайти збіги в структурі наказу
-          const matchedItems = findInOrderStructure(orderStructure, searchToken)
-          console.log(`[order:process] Збігів знайдено за текстом "${searchToken}": ${matchedItems.length}`)
-          
-          // Показати перші кілька знайдених збігів
-          if (matchedItems.length > 0) {
-            console.log('[order:process] Перші 3 знайдені елементи:')
-            for (let i = 0; i < Math.min(3, matchedItems.length); i++) {
-              const item = matchedItems[i]
-              console.log(`[order:process] Збіг #${i+1} [${item.type}${item.number ? ` ${item.number}` : ''}]: "${item.text.substring(0, 100)}..."`)
-            }
-          }
-          
-          // Додати результат до списку
-          results.push({
-            type: 'Пошук',
-            path: payload.outputPath.replace('.docx', '_Пошук.docx'),
-            stats: {
-              tokens: 1,
-              paragraphs: formattedParagraphs.length,
-              matched: matchedItems.length,
-              structureElements: orderStructure.length
-            }
-          })
-          
-          // Створити документ з результатами
-          const searchPath = payload.outputPath.replace('.docx', '_Пошук.docx')
-          await createStructuredResultDocument(matchedItems, searchPath, firstLine)
-          
-        } catch (err: any) {
-          console.error('[order:process] Search text processing error:', err)
-          return { ok: false, error: `Пошук тексту: ${err instanceof Error ? err.message : String(err)}` }
-        }
-      }
-      
-      // Розпорядження режим - пошук з Excel файлом і правильною логікою
-      if (payload.flags.isOrder) {
-        try {
-          console.log('[order:process] Режим Розпорядження: читання Excel файлу та пошук зі структурою...')
-          
-          // Читання Excel файлу для отримання ПІБ
-          let excelNames: ExcelName[] = []
-          if (payload.excelPath) {
-            const sheetsCount = payload.excelSheetsCount || 1
-            console.log(`[order:process] Читання Excel файлу: ${payload.excelPath}`)
-            console.log(`[order:process] Кількість листів для обробки: ${sheetsCount}`)
-            excelNames = await readExcelColumnD(payload.excelPath, sheetsCount)
-            console.log(`[order:process] Знайдено ${excelNames.length} ПІБ в Excel колонці D`)
-          } else {
-            console.log('[order:process] ⚠️ Excel файл не вибрано - режим неможливий без Excel')
-            return { ok: false, error: 'Для режиму Розпорядження потрібен Excel файл з ПІБ' }
-          }
-          
-          // НОВА ЛОГІКА: Пошук в структурі наказу (як в "Пошук тексту")
-          console.log(`[order:process] Пошук в структурі наказу з AND логікою (ПІБ + "розпорядженні")...`)
-          const orderMatchedItems = findOrderInStructure(orderStructure, excelNames)
-          
-          console.log(`[order:process] Знайдено елементів структури: ${orderMatchedItems.length}`)
-          
-          // Показати перші кілька знайдених збігів
-          if (orderMatchedItems.length > 0) {
-            console.log('[order:process] Перші 3 знайдені елементи:')
-            for (let i = 0; i < Math.min(3, orderMatchedItems.length); i++) {
-              const item = orderMatchedItems[i]
-              console.log(`[order:process] Збіг #${i+1} [${item.type}${item.number ? ` ${item.number}` : ''}]: "${item.text.substring(0, 100)}..."`)
-            }
-          }
-          
-          // Додати результат розпорядження до списку
-          results.push({
-            type: 'Розпорядження',
-            path: payload.outputPath.replace('.docx', '_Розпорядження.docx'),
-            stats: {
-              tokens: 1,
-              paragraphs: formattedParagraphs.length,
-              matched: orderMatchedItems.length,
-              structureElements: orderStructure.length
-            }
-          })
-          
-          // Створити документ розпорядження з структурою
-          const orderPath = payload.outputPath.replace('.docx', '_Розпорядження.docx')
-          await createStructuredResultDocument(orderMatchedItems, orderPath, firstLine)
-          
-        } catch (err: any) {
-          console.error('[order:process] Розпорядження processing error:', err)
-          return { ok: false, error: `Розпорядження обробка: ${err instanceof Error ? err.message : String(err)}` }
-        }
-      }
-      
-      // Перевірка що введено текст для пошуку або вибрано Розпорядження
-      if (!payload.flags.isOrder && (!payload.searchText || !payload.searchText.trim())) {
-        return { ok: false, error: 'Введіть текст для пошуку або оберіть режим Розпорядження' }
-      }
-      
-      // Підсумок створених документів
-      console.log(`[order:process] === ПІДСУМОК ===`)
-      console.log(`[order:process] Створено документів: ${results.length}`)
-      results.forEach((result, index) => {
-        console.log(`[order:process] ${index + 1}. ${result.type}: ${result.path} (${result.stats.matched} збігів)`)
-      })
-      
-      // Автовідкриття (якщо потрібно) - відкрити ВСІ створені документи
-      if (payload.flags.autoOpen && results.length > 0) {
-        try {
-          for (let i = 0; i < results.length; i++) {
-            // Додаємо затримку між відкриттями, щоб не перевантажити систему
-            setTimeout(() => {
-              shell.openPath(results[i].path)
-              console.log(`[order:process] Auto-opening document ${i + 1}/${results.length}:`, results[i].path)
-            }, 500 + i * 200) // 500ms для першого, 700ms для другого і т.д.
-          }
-        } catch (err) {
-          console.error('[order:process] Auto-open error:', err)
-        }
-      }
-      
-      return {
-        ok: true,
-        out: results.length > 0 ? results.map(r => r.path).join(', ') : payload.outputPath,
-        stats: results.length > 0 ? {
-          totalDocuments: results.length,
-          documents: results.map(r => ({ type: r.type, matched: r.stats.matched }))
-        } : { tokens: 0, paragraphs: 0, matched: 0 },
-        results: results
-      }
-    
+
+    return result
   } catch (err) {
-    console.error('[order:process] Unexpected error:', err)
-    return { ok: false, error: `Несподівана помилка: ${err instanceof Error ? err.message : String(err)}` }
+    console.error('[order:process] Handler error:', err)
+    return {
+      ok: false,
+      error: `Помилка handler: ${err instanceof Error ? err.message : String(err)}`
+    }
   }
 })
 
