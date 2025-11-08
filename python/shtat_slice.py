@@ -422,6 +422,11 @@ class ShtatSlicer:
         last_row_after_cleanup = new_ws.UsedRange.Rows.Count
         self.log(f"      Рядків після видалення: {last_row_after_cleanup}")
         self.log(f"      Перевірка рядка 1: '{new_ws.Cells(1, 1).Value}'")
+        self.log(f"      Значення службового стовпця перед сортуванням:")
+        for r in range(1, min(last_row_after_cleanup + 1, 6)):
+            col_a_val = new_ws.Cells(r, 1).Value
+            order_val = new_ws.Cells(r, temp_col_index).Value
+            self.log(f"         Рядок {r}: A='{col_a_val}', _order='{order_val}'")
         sort_range = new_ws.Range(new_ws.Cells(1, 1), new_ws.Cells(last_row_after_cleanup, temp_col_index))
         sort_range.Sort(Key1=new_ws.Cells(1, temp_col_index), Order1=1, Header=1)
         self.log(f"      Після сортування рядок 1: '{new_ws.Cells(1, 1).Value}'")
