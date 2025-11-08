@@ -956,20 +956,35 @@ def main():
 
         # Створюємо checker
         checker = ZBDChecker(config_excel=config_excel)
-        
+
         # Виконуємо перевірку
         result = checker.check_files(word_files, excel_file, output_file)
-        
+
+        # Виводимо результат у форматі для PythonProcessManager
+        print(f"\n__RESULT__{json.dumps(result, ensure_ascii=False)}__END__")
+
         if not result.get('success'):
             sys.exit(1)
 
     except json.JSONDecodeError as e:
-        print(f"❌ Помилка парсингу JSON конфігурації: {str(e)}")
+        error_msg = f"Помилка парсингу JSON конфігурації: {str(e)}"
+        print(f"❌ {error_msg}")
+        result = {
+            'success': False,
+            'error': error_msg
+        }
+        print(f"\n__RESULT__{json.dumps(result, ensure_ascii=False)}__END__")
         sys.exit(1)
     except Exception as e:
-        print(f"❌ Неочікувана помилка: {str(e)}")
+        error_msg = f"Неочікувана помилка: {str(e)}"
+        print(f"❌ {error_msg}")
         import traceback
         traceback.print_exc()
+        result = {
+            'success': False,
+            'error': error_msg
+        }
+        print(f"\n__RESULT__{json.dumps(result, ensure_ascii=False)}__END__")
         sys.exit(1)
     finally:
         _set_log_file(None)
