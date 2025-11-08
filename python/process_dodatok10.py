@@ -28,6 +28,7 @@ process_dodatok10.py - Обробка Додатку 10 (адаптація VBA 
 import os
 import sys
 import re
+import json
 from pathlib import Path
 from typing import List, Dict, Tuple, Optional, Set
 from collections import OrderedDict
@@ -1930,13 +1931,12 @@ if __name__ == "__main__":
         auto_open=args.auto_open,
         ignore_formula_cols=not args.no_formula_cols
     )
-    
+
+    # Виводимо результат у форматі для PythonProcessManager
+    print(f"\n__RESULT__{json.dumps(result, ensure_ascii=False)}__END__")
+
     if result["ok"]:
         print("\n✅ УСПІШНО")
-        # ВАЖЛИВО: Формат для парсингу в electron/main.ts
-        print(f"Знайдено файлів: {result['stats']['filesProcessed']}")
-        print(f"Записано рядків: {result['stats']['rowsWritten']}")
-        print(f"Підрозділів знайдено: {result['stats']['unitsFound']}")
         sys.exit(0)
     else:
         print(f"\n❌ ПОМИЛКА: {result['error']}", file=sys.stderr)
