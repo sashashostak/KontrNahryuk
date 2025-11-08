@@ -20,6 +20,8 @@ export interface ProcessResult<T = any> {
   stats?: T;
   /** Додаткові результати */
   results?: any[];
+  /** Список створених файлів */
+  files?: string[];
 }
 
 /**

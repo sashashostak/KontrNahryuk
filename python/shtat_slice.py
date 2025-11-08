@@ -225,8 +225,8 @@ class ShtatSlicer:
                     self.wb.Close(SaveChanges=False)
                 if self.excel:
                     self.excel.Quit()
-            except:
-                pass
+            except Exception as cleanup_error:
+                self.log(f"⚠️ Помилка закриття Excel: {cleanup_error}")
             
             return {
                 'success': False,

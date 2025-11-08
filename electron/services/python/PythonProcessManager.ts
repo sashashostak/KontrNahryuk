@@ -196,7 +196,8 @@ export class PythonProcessManager {
             out: pythonResult.output_path || pythonResult.output_folder,
             message: pythonResult.message,
             logs: stdout.trim(),
-            stats: this.extractStats(pythonResult)
+            stats: this.extractStats(pythonResult),
+            files: pythonResult.files  // Додаємо files в корінь результату
           };
         } else {
           return {
@@ -231,8 +232,8 @@ export class PythonProcessManager {
     return {
       rowsProcessed: pythonResult.rows_processed,
       subunitsCount: pythonResult.subunits_count,
-      filesCreated: pythonResult.files_created,
-      files: pythonResult.files
+      filesCreated: pythonResult.files_created
+      // files видалено звідси - вони додаються окремо в корінь результату
     };
   }
 
