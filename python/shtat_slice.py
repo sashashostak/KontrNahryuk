@@ -405,7 +405,8 @@ class ShtatSlicer:
 
         # Додаємо службовий стовпець із порядком рядків
         temp_col_index = new_ws.UsedRange.Columns.Count + 1
-        new_ws.Cells(1, temp_col_index).Value = "_order"
+        # Використовуємо 0 для заголовка (рядок 1), щоб він завжди був першим при сортуванні
+        new_ws.Cells(1, temp_col_index).Value = 0
         for row_idx, order_value in order_map.items():
             new_ws.Cells(row_idx, temp_col_index).Value = order_value
 
