@@ -413,15 +413,18 @@ class ShtatSlicer:
         keep_rows = {1}
         keep_rows.update(ordered_rows)
         last_row_in_copy = new_ws.UsedRange.Rows.Count
-        self.log("      Видалення зайвих рядків...")
+        self.log(f"      Видалення зайвих рядків (залишаємо {len(keep_rows)} рядків)...")
         for row_idx in range(last_row_in_copy, 0, -1):
             if row_idx not in keep_rows:
                 new_ws.Rows(row_idx).Delete()
 
         # Сортуємо залишені рядки за службовим порядком
         last_row_after_cleanup = new_ws.UsedRange.Rows.Count
+        self.log(f"      Рядків після видалення: {last_row_after_cleanup}")
+        self.log(f"      Перевірка рядка 1: '{new_ws.Cells(1, 1).Value}'")
         sort_range = new_ws.Range(new_ws.Cells(1, 1), new_ws.Cells(last_row_after_cleanup, temp_col_index))
         sort_range.Sort(Key1=new_ws.Cells(1, temp_col_index), Order1=1, Header=1)
+        self.log(f"      Після сортування рядок 1: '{new_ws.Cells(1, 1).Value}'")
 
         # Видаляємо службовий стовпець
         new_ws.Columns(temp_col_index).Delete()
@@ -462,28 +465,42 @@ class ShtatSlicer:
         if data_row_count > 0:
             # Закріплюємо перший рядок після початкового збереження
             self.log("      Закріплення першого рядка...")
-            self.excel.CutCopyMode = False
-            new_wb.Activate()
-            new_ws.Activate()
+            try:
+                # Спочатку скидаємо всі freeze panes
+                self.excel.CutCopyMode = False
+                new_wb.Activate()
+                new_ws.Activate()
 
-            window = self.excel.ActiveWindow
-            if window is not None:
-                try:
-                    window.Split = False
-                except AttributeError:
-                    pass
+                window = self.excel.ActiveWindow
+                if window is not None:
+                    # Повністю скидаємо freeze panes
+                    try:
+                        window.FreezePanes = False
+                    except:
+                        pass
 
-                window.FreezePanes = False
-                window.SplitRow = 0
-                window.SplitColumn = 0
+                    try:
+                        window.Split = False
+                    except:
+                        pass
 
-                new_ws.Range("A2").Select()
-                window.SplitRow = 1
-                window.SplitColumn = 0
-                window.FreezePanes = True
+                    # Встановлюємо freeze panes через стандартний спосіб
+                    # Вибираємо комірку A2 (перша комірка під рядком, який хочемо закріпити)
+                    new_ws.Range("A2").Select()
 
-            # Повертаємось до комірки A1
-            new_ws.Range("A1").Select()
+                    # Логуємо для діагностики
+                    self.log(f"      Активний аркуш: {new_ws.Name}")
+                    self.log(f"      Вибрана комірка: A2")
+                    self.log(f"      Рядків в аркуші: {new_ws.UsedRange.Rows.Count}")
+
+                    # Встановлюємо freeze panes
+                    window.FreezePanes = True
+                    self.log("      ✓ FreezePanes встановлено")
+
+                # Повертаємось до комірки A1
+                new_ws.Range("A1").Select()
+            except Exception as freeze_error:
+                self.log(f"      ⚠️ Помилка встановлення FreezePanes: {freeze_error}")
         else:
             self.log("      Закріплення пропущено (немає рядків даних)")
 
